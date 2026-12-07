@@ -1,0 +1,46 @@
+# Empressa Proof public witness (PROOF_SHORT_TERM_WDLL §3.3, ST-14).
+# Every 5 minutes: fetch the newest signed checkpoint, verify its Ed25519
+# signature against the published key, check it extends the last one we stored,
+# append it to checkpoints.jsonl and commit. GitHub's commit history is the
+# outside record Empressa cannot rewrite.
+name: witness
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: witness
+  cancel-in-progress: false
+
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install --disable-pip-version-check "cryptography>=42"
+      - name: Witness
+        env:
+          PROOF_BASE_URL: ${{ vars.PROOF_BASE_URL || 'https://empressa.pro' }}
+        run: python witness.py --base-url "$PROOF_BASE_URL" --out checkpoints.jsonl
+      - name: Commit
+        run: |
+          if [ -n "$(git status --porcelain checkpoints.jsonl)" ]; then
+            git config user.name "proof-witness[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add checkpoints.jsonl
+            seq=$(tail -n 1 checkpoints.jsonl | python -c "import json,sys; print(json.load(sys.stdin)['seq'])")
+            git commit -m "witness: checkpoint #${seq}"
+            git push
+          else
+            echo "no new checkpoint"
+          fi
